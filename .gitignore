@@ -1,0 +1,4 @@
+node_modules/
+data/
+wasl-r33-channels/
+*.log
