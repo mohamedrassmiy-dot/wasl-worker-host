@@ -110,6 +110,22 @@ function writeCode(files) {
     writeFileSync(p, typeof content === 'string' ? content : Buffer.from(content.b64, 'base64'))
   }
 }
+// Names only (never contents): which relative imports the worker code points to that the bundle lacks.
+function reportMissingImports() {
+  try {
+    const names = readdirSync(APP, {recursive: true}).map(String).filter(n => /\.(m?js)$/.test(n))
+    log('code files:', names.sort().join(' '))
+    const missing = new Set()
+    for (const n of names) {
+      const src = readFileSync(join(APP, n), 'utf8')
+      for (const m of src.matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+        const target = join(dirname(join(APP, n)), m[1])
+        if (!existsSync(target)) missing.add(target.slice(APP.length + 1) + ' <- ' + n)
+      }
+    }
+    log('missing imports:', missing.size ? [...missing].join(', ') : 'none')
+  } catch (e) { log('import check failed', String(e?.message || e).slice(0, 100)) }
+}
 function installMissing() {
   const pj = join(APP, 'package.json')
   if (!existsSync(pj)) return
@@ -160,6 +176,7 @@ const server = http.createServer(async (req, res) => {
       if (msg.state) { restored = unpackState(Buffer.from(msg.state, 'base64')); ackedHash = packState().hash; ackedAt = Date.now() }
       if (OWNER_SETUP_SHA && /^[a-f0-9]{64}$/.test(OWNER_SETUP_SHA) && !existsSync(join(DATA, '.wasl-owner-setup-sha256'))) writeFileSync(join(DATA, '.wasl-owner-setup-sha256'), OWNER_SETUP_SHA)
       writeCode(msg.files)
+      reportMissingImports()
       installMissing()
       initialized = true
       startWorker()
