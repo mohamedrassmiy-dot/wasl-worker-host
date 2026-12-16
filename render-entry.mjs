@@ -110,6 +110,14 @@ function writeCode(files) {
     writeFileSync(p, typeof content === 'string' ? content : Buffer.from(content.b64, 'base64'))
   }
 }
+// Files the worker imports that only ever lived in the old Vercel sandbox get a stand-in from fallbacks/.
+function addFallbacks() {
+  const dir = join(ROOT, 'fallbacks')
+  if (!existsSync(dir)) return
+  for (const name of readdirSync(dir)) {
+    if (!existsSync(join(APP, name))) { writeFileSync(join(APP, name), readFileSync(join(dir, name))); log('fallback added:', name) }
+  }
+}
 // Names only (never contents): which relative imports the worker code points to that the bundle lacks.
 function reportMissingImports() {
   try {
@@ -176,6 +184,7 @@ const server = http.createServer(async (req, res) => {
       if (msg.state) { restored = unpackState(Buffer.from(msg.state, 'base64')); ackedHash = packState().hash; ackedAt = Date.now() }
       if (OWNER_SETUP_SHA && /^[a-f0-9]{64}$/.test(OWNER_SETUP_SHA) && !existsSync(join(DATA, '.wasl-owner-setup-sha256'))) writeFileSync(join(DATA, '.wasl-owner-setup-sha256'), OWNER_SETUP_SHA)
       writeCode(msg.files)
+      addFallbacks()
       reportMissingImports()
       installMissing()
       initialized = true
