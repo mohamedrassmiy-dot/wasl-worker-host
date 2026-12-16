@@ -99,6 +99,27 @@ function unpackState(packed) {
 let ackedHash = '', ackedAt = 0, pending = null
 const SAVE_EVERY_MS = 55 * 60 * 1000 // Blob's free tier allows about 2,000 writes a month
 
+// A WhatsApp link lives in creds.json files under the data folder. Render can move a free instance
+// with only a few seconds' notice, too short for the shutdown save, so a new or changed link is
+// saved within a minute instead of waiting for the hourly save: at once when a link appears, and
+// at most every 20 minutes while an existing link keeps updating.
+let urgent = false, credsSeen = new Set(), lastUrgentAt = 0
+const URGENT_REPEAT_MS = 20 * 60 * 1000
+function credsFiles() {
+  try { return walk(DATA).filter(rel => /(^|\/)creds\.json$/.test(rel)) } catch { return [] }
+}
+function checkCreds() {
+  if (!initialized || urgent) return
+  const files = credsFiles()
+  const fresh = files.some(rel => !credsSeen.has(rel))
+  const changed = files.some(rel => { try { return statSync(join(DATA, rel)).mtimeMs > ackedAt } catch { return false } })
+  if (fresh || (changed && Date.now() - lastUrgentAt > URGENT_REPEAT_MS)) {
+    urgent = true; lastUrgentAt = Date.now()
+    log('whatsapp link changed, saving now')
+    sync('link')
+  }
+}
+
 // ---------- worker ----------
 let initialized = false, child = null, stopping = false, restarts = 0
 function writeCode(files) {
@@ -182,6 +203,7 @@ const server = http.createServer(async (req, res) => {
       mkdirSync(DATA, {recursive: true})
       let restored = 0
       if (msg.state) { restored = unpackState(Buffer.from(msg.state, 'base64')); ackedHash = packState().hash; ackedAt = Date.now() }
+      credsSeen = new Set(credsFiles())
       if (OWNER_SETUP_SHA && /^[a-f0-9]{64}$/.test(OWNER_SETUP_SHA) && !existsSync(join(DATA, '.wasl-owner-setup-sha256'))) writeFileSync(join(DATA, '.wasl-owner-setup-sha256'), OWNER_SETUP_SHA)
       writeCode(msg.files)
       addFallbacks()
@@ -195,7 +217,7 @@ const server = http.createServer(async (req, res) => {
     if (path === '/state' && req.method === 'GET') {
       if (!initialized) return json(res, 409, {error: 'not initialized'})
       const force = new URL(req.url, 'http://x').searchParams.get('force') === '1'
-      if (!force && Date.now() - ackedAt < SAVE_EVERY_MS) { res.writeHead(204); return res.end() }
+      if (!force && !urgent && Date.now() - ackedAt < SAVE_EVERY_MS) { res.writeHead(204); return res.end() }
       const s = packState()
       if (s.hash === ackedHash) { res.writeHead(204); return res.end() }
       pending = s.hash
@@ -204,7 +226,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === '/state-ack' && req.method === 'POST') {
       const msg = JSON.parse((await readBody(req, 4096)).toString() || '{}')
-      if (msg.hash && msg.hash === pending) { ackedHash = msg.hash; ackedAt = Date.now() }
+      if (msg.hash && msg.hash === pending) { ackedHash = msg.hash; ackedAt = Date.now(); urgent = false; credsSeen = new Set(credsFiles()) }
       return json(res, 200, {ok: true})
     }
     if (path === '/relay' && req.method === 'POST') {
@@ -244,6 +266,7 @@ async function main() {
     if (!initialized) await wait(Math.min(60000, 5000 * (i + 1)))
   }
   setInterval(() => sync('timer'), 8 * 60 * 1000).unref()
+  setInterval(checkCreds, 30 * 1000).unref()
 }
 async function shutdown(sig) {
   if (stopping) return
