@@ -207,7 +207,7 @@ const server = http.createServer(async (req, res) => {
 // inbound traffic back here, which keeps the free instance from sleeping.
 async function sync(reason) {
   try {
-    const r = await fetch(SYNC_URL + '?reason=' + encodeURIComponent(reason), {signal: AbortSignal.timeout(200000)})
+    const r = await fetch(SYNC_URL + (SYNC_URL.includes('?') ? '&' : '?') + 'reason=' + encodeURIComponent(reason), {signal: AbortSignal.timeout(200000)})
     log('sync', reason, r.status)
   } catch (e) { log('sync failed', reason, String(e?.message || e).slice(0, 100)) }
 }

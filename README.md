@@ -5,7 +5,7 @@ Vercel (`/api/worker-bundle`); this repo only holds the host that loads it, rela
 requests to it, keeps the free instance awake and saves its encrypted state back to Vercel Blob.
 
 It holds no secrets. Every call to it must carry the Wasl project's Vercel OIDC token, which it
-checks against Vercel's published keys. On start it asks the project to sync (`/api/worker-sync`);
+checks against Vercel's published keys. On start it asks the project to sync (`/api/wa?__worker=sync`);
 the project then sends the worker code and the last saved state, and later saves the state back to
 its private Blob store about once an hour.
 
