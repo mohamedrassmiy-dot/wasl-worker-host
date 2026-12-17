@@ -164,8 +164,10 @@ function installMissing() {
   log('installing', missing.join(' '))
   execFileSync('npm', ['install', '--no-save', '--no-audit', '--no-fund', '--omit=dev', ...missing], {cwd: ROOT, stdio: 'inherit'})
 }
+// Key for the private reply self-test: made fresh at every start, known only to this host and its worker.
+const SELFTEST_KEY = crypto.randomBytes(32).toString('hex')
 function startWorker() {
-  const env = {...process.env, WASL_DATA_DIR: 'data'}
+  const env = {...process.env, WASL_DATA_DIR: 'data', WASL_SELFTEST_KEY: SELFTEST_KEY}
   delete env.PORT
   child = spawn(process.execPath, [join(APP, 'server.js')], {cwd: ROOT, env, stdio: 'inherit'})
   child.on('exit', (code, sig) => {
@@ -228,6 +230,13 @@ const server = http.createServer(async (req, res) => {
       const msg = JSON.parse((await readBody(req, 4096)).toString() || '{}')
       if (msg.hash && msg.hash === pending) { ackedHash = msg.hash; ackedAt = Date.now(); urgent = false; credsSeen = new Set(credsFiles()) }
       return json(res, 200, {ok: true})
+    }
+    if (path === '/selftest' && req.method === 'POST') {
+      if (!initialized) return json(res, 409, {error: 'not initialized'})
+      const body = (await readBody(req, 64 * 1024)).toString() || '{}'
+      for (let i = 0; i < 90 && !(await workerUp()); i++) await wait(1000)
+      const r = await fetch(WORKER + '/__selftest', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Wasl-Selftest': SELFTEST_KEY}, body, signal: AbortSignal.timeout(270000)})
+      res.writeHead(r.status, {'content-type': 'application/json'}); return res.end(await r.text())
     }
     if (path === '/relay' && req.method === 'POST') {
       if (!initialized) return json(res, 409, {error: 'not initialized'})
