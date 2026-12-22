@@ -57,6 +57,7 @@ async function verified(req) {
 
 // ---------- state ----------
 const SKIP = /(^|\/)(\.backups|uploads|models|tmp|logs?)(\/|$)|\.log(\.\d+)?$|-wal$|-shm$|-journal$/
+const skippedLogged = new Set()
 function walk(dir, base = dir, out = []) {
   if (!existsSync(dir)) return out
   for (const name of readdirSync(dir)) {
@@ -64,7 +65,10 @@ function walk(dir, base = dir, out = []) {
     if (SKIP.test(rel)) continue
     const s = statSync(p)
     if (s.isDirectory()) walk(p, base, out)
-    else if (s.isFile() && s.size < 3 * 1024 * 1024) out.push(rel)
+    // Databases are copied with VACUUM INTO, so they may be large; other files over 3 MB stay out.
+    // A database over that limit used to be left out without a word, and a restart then lost every account.
+    else if (s.isFile() && (s.size < 3 * 1024 * 1024 || (/\.sqlite$/.test(rel) && s.size < 64 * 1024 * 1024))) out.push(rel)
+    else if (s.isFile() && !skippedLogged.has(rel)) { skippedLogged.add(rel); log('state file too large, not saved:', rel, s.size) }
   }
   return out
 }
@@ -81,6 +85,7 @@ function packState() {
         content = readFileSync(snap)
       } finally { rmSync(snap, {force: true}) }
     } else content = readFileSync(join(DATA, rel))
+    if (/\.sqlite$/.test(rel)) log('saving database', rel, content.length, 'bytes')
     files.push({p: rel, b: content.toString('base64')})
   }
   const body = Buffer.from(JSON.stringify({v: 1, files}))
