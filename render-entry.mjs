@@ -84,7 +84,10 @@ function packState() {
         db.close()
         content = readFileSync(snap)
       } finally { rmSync(snap, {force: true}) }
-    } else content = readFileSync(join(DATA, rel))
+    } else {
+      // A WhatsApp key file can be removed between the folder walk and this read; skip it instead of failing the whole save.
+      try { content = readFileSync(join(DATA, rel)) } catch (e) { if (e?.code === 'ENOENT') continue; throw e }
+    }
     if (/\.sqlite$/.test(rel)) log('saving database', rel, content.length, 'bytes')
     files.push({p: rel, b: content.toString('base64')})
   }
